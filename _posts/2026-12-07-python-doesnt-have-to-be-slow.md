@@ -27,7 +27,7 @@ The comparison is against libraries in the [VIBE benchmark](https://arxiv.org/ab
 
 These are my own runs of the VIBE benchmark harness (11 embedding datasets, k=100, single-threaded, on an Intel Xeon Platinum 8370C, an Ice Lake server CPU with AVX-512 VNNI). Since approximate search trades accuracy for speed, the fair way to compare is to fix the accuracy and measure the speed: here that means queries per second at 95% recall, for each library's fastest configuration that reaches that recall. The chart below shows the average over all 11 datasets, relative to the fastest method on each.
 
-[image: Search speed at 95% recall across 11 VIBE datasets, by library and implementation language](/assets/images/score-0.95-language.png)
+![Search speed at 95% recall across 11 VIBE datasets, by library and implementation language](/assets/images/score-0.95-language.png)
 
 The table puts PyNNDescent directly against each of the C++ libraries, with figures averaged (geometric mean) over the datasets:
 
@@ -43,11 +43,11 @@ The one dataset where PyNNDescent isn't faster is imagenet-clip, where glass is 
 
 Build times are where the difference is starkest. The chart below shows the single-threaded build time on each dataset (on a log scale), for each library's fastest configuration at 95% recall, with the datasets ordered by total size.
 
-[image: Index build time per dataset for each library, log scale](/assets/images/build-time-bars-0.95.png)
+![Index build time per dataset for each library, log scale](/assets/images/build-time-bars-0.95.png)
 
 The same build times as multiples of the fastest build on each dataset, with the actual times underneath:
 
-[image: Index build time per dataset as a multiple of the fastest build](/assets/images/build-time-0.95.png)
+![Index build time per dataset as a multiple of the fastest build](/assets/images/build-time-0.95.png)
 
 ## How does Python get this fast?
 
