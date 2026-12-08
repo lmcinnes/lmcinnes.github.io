@@ -208,9 +208,9 @@ None of this is free, and it is worth being honest about the trade-offs.
 
 The first call in a new environment pays Numba's compile time, which for a library this size is noticeable. After that, compiled code comes from the on-disk cache (the build times above assume a warm cache). Numba also only compiles a subset of Python: you work with NumPy arrays, numbers and simple structures rather than arbitrary Python objects, and you end up re-implementing things, like heaps, that you would otherwise take from the standard library. And when you need something Numba doesn't offer, such as prefetching or a specific SIMD instruction, you end up writing LLVM IR through `@intrinsic`. That is still Python, but it is not exactly everyday Python.
 
-It is also worth being clear that this approach works because the workload is largely numerical, which is exactly what Numba is good at. If, for example, you are doing a lot of string handling or parsing, then Numba won't help much, and a compiled language will win that one. So it does depend on what you are doing. But then a lot of high performance work is ultimately numerical, so this covers a fairly wide swathe of it.
-
 On the other hand, what you get in return is a library that installs with `pip` or `conda` anywhere Numba runs, with no compiler toolchain, no platform specific builds, and no C++ to maintain, and that is still competitive with the best compiled libraries available. For me that has been a very good trade.
+
+It is also worth being clear that this approach works because the workload is largely numerical, which is exactly what Numba is good at. If, for example, you are doing a lot of string handling or parsing, then Numba won't help much, and a compiled language will win that one. So it does depend on what you are doing. But then a lot of high performance work is ultimately numerical, so this covers a fairly wide swathe of it.
 
 A note on the benchmark: the [VIBE website](https://vector-index-bench.github.io/) currently shows results for an older version of PyNNDescent (0.6), so the published numbers there predate these.
 
