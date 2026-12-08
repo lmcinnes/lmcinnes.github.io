@@ -4,7 +4,7 @@ author: Leland McInnes
 url: "https://lmcinnes.github.io"
 baseurl: ""
 
-theme: cayman
+remote_theme: pages-themes/cayman@v0.2.0
 github_username: lmcinnes
 
 plugins:
