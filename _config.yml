@@ -1,0 +1,19 @@
+title: Leland McInnes
+description: Musings on dimension reduction, nearest neighbour search, clustering, Python and math.
+author: Leland McInnes
+url: "https://lmcinnes.github.io"
+baseurl: ""
+
+theme: cayman
+github_username: lmcinnes
+
+plugins:
+  - jekyll-feed      # RSS feed at /feed.xml
+  - jekyll-seo-tag   # page titles and social-card metadata
+
+markdown: kramdown
+kramdown:
+  input: GFM               # GitHub-flavoured Markdown: fenced code, tables
+  syntax_highlighter: rouge
+
+permalink: /:year/:month/:title/
