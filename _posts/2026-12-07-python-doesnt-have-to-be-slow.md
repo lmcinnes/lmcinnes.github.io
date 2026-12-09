@@ -51,9 +51,15 @@ The same build times as multiples of the fastest build on each dataset, with the
 
 ## How does Python get this fast?
 
-Most of it comes down to the same sort of care you would take writing this in C. None of the techniques below are especially exotic, but together they make a big difference, and it is perhaps surprising how much of what you would do in C can be done directly from Python. The code snippets are taken (lightly trimmed) from the PyNNDescent source.
+Most of it comes down to the same sort of care you would take writing this in C. Some of what follows arrived with the latest release, but much of it has been part of PyNNDescent for a long time -- even version 0.6 compared well enough with the C++ libraries to surprise some people working in vector search. None of the techniques below are especially exotic, but together they make a big difference, and it is perhaps surprising how much of what you would do in C can be done directly from Python. The code snippets are taken (lightly trimmed) from the PyNNDescent source.
 
-### Compile the hot paths, and cache them
+### Profile first, and keep profiling
+
+The single most important habit is measuring where the time actually goes. It is easy to spend days carefully optimizing code that turns out to account for a few percent of the run time, and there is no point in wasting effort Numba compiling, or hand tuning, code that doesn't matter from a performance perspective. Plenty of PyNNDescent is ordinary, uncompiled Python -- checking arguments, setting up parameters, assembling results -- because it runs once per call and costs essentially nothing. The effort goes into the small number of loops that run millions or billions of times.
+
+Just as important, profiling isn't a one-off. Which parts of the code are worth investing time in changes as other parts get polished and run faster: the relative timings shift. A good example in PyNNDescent is the search function itself. For a long time the search was compiled as a closure over each index's data, graph and tree, so that the compiled code could treat those arrays as constants. That made the search loop about as fast as it could be, at the cost of compiling a fresh search function every time an index was prepared. Once the search loop itself was fast, that compile time became one of the most expensive parts of using an index, and for single queries even the microsecond or two that Numba's dispatcher spends working out argument types started to show up. So the search was restructured into functions that are compiled once and cached on disk, using some of the tricks described below to keep them as fast as the closure. None of that would have been worth doing, or even noticed, until everything else was fast.
+
+### Once you've found the hot paths, compile and cache them
 
 All the hot paths are compiled with Numba, using fastmath, and cached to disk so compilation only happens once:
 
@@ -118,9 +124,56 @@ def _search_one(...):
     ...
 ```
 
+### Compute something cheaper, and correct at the end
+
+A search only needs to know which points are closer than others, not exactly how far away they are. So for many metrics PyNNDescent searches using a different, cheaper or better suited quantity that puts points in the same order, and only converts the few final results back to the true distance. Euclidean distance is the simplest case: the search uses squared euclidean distance, saving a square root on every one of the many distance computations, and takes the square root only of the k distances it returns. Cosine and dot distances similarly use transformed versions that suit the search better, corrected at the end. This has been in PyNNDescent for a long time:
+
+```python
+fast_distance_alternatives = {
+    "euclidean": {"dist": squared_euclidean, "correction": np.sqrt},
+    "l2": {"dist": squared_euclidean, "correction": np.sqrt},
+    "cosine": {"dist": alternative_cosine, "correction": correct_alternative_cosine},
+    "dot": {"dist": alternative_dot, "correction": correct_alternative_cosine},
+    ...
+}
+```
+
+### Tell the compiler what can't change
+
+The more the compiler knows, the better the code it can produce. The closure approach described above worked because the compiled search could treat the index's arrays and its distance function as constants. When the search moved to cached functions, the same information had to be supplied in other ways. The index's arrays are passed as read-only, which lets LLVM assume that writing to the result heaps and the visited bitset can never change them:
+
+```python
+def _readonly(array, dtype):
+    view = np.ascontiguousarray(array, dtype=dtype).view()
+    view.flags.writeable = False
+    return view
+```
+
+A separate search function is compiled for each distance kernel, so the distance computation is fixed at compile time and can be inlined into the search loop rather than called through a function pointer. And since the argument types are known when the index is prepared, a query calls the compiled entry point for that exact signature directly, skipping the per-call type checking in Numba's dispatcher, which matters when you are answering one small query at a time.
+
 ### Lay out memory with the cache in mind
 
 A graph search spends a lot of its time waiting on memory: each step jumps to an essentially random vertex, then reads its list of neighbours, then reads the vectors for each of those neighbours. The search graph is stored as fixed width rows, padded with -1 and aligned so each row starts on a 64-byte cache line. That means the neighbours of a vertex are at a fixed, computable offset, without first having to look up where its row starts. It also means we know exactly what to ask the CPU to prefetch: the search prefetches the data for upcoming candidates before it needs them, so the memory access overlaps with useful work.
+
+The same thinking applies to where the data itself lives. Graph neighbours are close together in the data, but nothing says they will be stored close together in memory: point 17 might have neighbours at rows 400,000 and 2,000,000. So once the graph is built, PyNNDescent renumbers the vertices so that graph neighbours get nearby indices, and reorders the data and graph to match. Older versions used the leaf order of a random projection tree to do this; the current version uses a reverse Cuthill-McKee ordering of the search graph. Either way, the rows a search touches when it expands a vertex tend to sit close together in memory, and more of each cache line fetched is actually useful.
+
+### Parallelism without locks
+
+Building the index is where parallelism pays off, and Numba's `prange` makes parallel loops easy to write. The difficulty is that nearest neighbour descent is all about updating a shared graph: every distance computed might improve the neighbour list of either of the two points involved. Having threads lock neighbour lists to update them would be slow, and letting them update freely would give wrong answers. Instead the work is split into two phases. First, each thread works through its own share of the vertices, computing distances between candidate pairs and writing any promising updates into its own section of a pre-allocated array -- no locks, and no memory allocation inside the parallel loop. Second, the updates are bucketed by the vertex they apply to, and each thread applies only the updates for the vertices it owns. In simplified form, the first phase looks like this:
+
+```python
+for t in numba.prange(n_threads):
+    idx = 0
+    for r in range(rows_per_thread):
+        i = t * rows_per_thread + r
+        # ... compare pairs of candidate neighbours of vertex i, and for any
+        # pair whose distance would improve either point's neighbour list,
+        # write (p, q, d) into this thread's slice: update_array[t, idx]
+        ...
+    n_updates_per_thread[t] = idx
+```
+
+This kind of parallelism is very easy to express in Numba, and better still Numba is very good at handling the compilation to optimize these kinds of parallel loops. This means that we can actually have very efficient multi-threaded parallel code directly in Python. The compiled loops also run without holding the GIL, so the threads really do run in parallel.
 
 ### Reduce call overhead
 
@@ -138,7 +191,7 @@ class SearchIndex(structref.StructRefProxy):
 structref.define_proxy(SearchIndex, SearchIndexType, ["data", "adjacency", "tree_hyperplanes", ...])
 ```
 
-### Compute distances four at a time
+### Give the compiler scope to work its magic
 
 Rather than computing distances from the query to candidates one at a time, the search computes them four at a time. Each element of the query is loaded once and used four times, and the four independent sums give LLVM more to work with when vectorizing and scheduling:
 
@@ -159,6 +212,8 @@ def _four_sqeuclidean(x, data, q0, q1, q2, q3):
         s3 += e * e
     return s0, s1, s2, s3
 ```
+
+The key here is that while Numba is actually an extremely effective optimizing compiler, it only has as much information as you give it -- as we saw above, when telling it what can't change -- and in general it works function by function (which is why the small helper functions are marked for inlining). Ensuring your functions have work blocked into chunks that can be effectively optimized at the compiler stage really matters.
 
 ### Emit LLVM instructions directly, still from Python
 
